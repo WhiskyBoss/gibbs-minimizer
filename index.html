@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>吉布斯自由能最小化 Gibbs Free-Energy Minimizer</title>
+<style>
+:root{--bg:#0d1420;--card:#16202f;--card2:#1b293c;--ink:#e8eef6;--mut:#9db2c8;--acc:#7ee0a3;--acc2:#4fc3f7;--warn:#ffb347;--line:#2a3c55}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC","PingFang TC",sans-serif;background:linear-gradient(160deg,#0d1420,#10261e);color:var(--ink);line-height:1.55}
+header{padding:22px 16px 6px;max-width:1080px;margin:auto}
+h1{margin:0;font-size:1.65rem}h1 .en{color:var(--acc);font-size:1.02rem;display:block;letter-spacing:.04em}
+.sub{color:var(--mut);margin:6px 0 0}
+main{max-width:1080px;margin:auto;padding:14px 16px 30px;display:grid;gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+.card h2{margin:0 0 10px;font-size:1.08rem;color:var(--acc)}
+.grid{display:grid;grid-template-columns:1fr;gap:14px}
+@media(min-width:820px){.grid{grid-template-columns:1fr 1fr}.wide{grid-column:1/-1}}
+label{display:block;font-size:.92rem;color:var(--mut);margin:10px 0 2px}
+label b{color:var(--ink);float:right;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc);height:28px}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+button{background:var(--card2);color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:7px 14px;cursor:pointer;font-size:.92rem}
+button:hover,button.on{border-color:var(--acc);color:var(--acc)}
+canvas{width:100%;height:auto;display:block;background:#0a1019;border-radius:10px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.stat{background:var(--card2);border-radius:10px;padding:10px 12px}
+.stat .k{font-size:.8rem;color:var(--mut)}.stat .v{font-size:1.18rem;font-weight:700;font-variant-numeric:tabular-nums}
+.stat .u{font-size:.78rem;color:var(--mut)}
+table{width:100%;border-collapse:collapse;font-size:.92rem;font-variant-numeric:tabular-nums}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right}th:first-child,td:first-child{text-align:left}
+th{color:var(--mut);font-weight:600}
+.formula{background:#0a1019;border-radius:10px;padding:12px 14px;overflow-x:auto;font-family:Georgia,serif;font-size:1rem;white-space:nowrap}
+.note{color:var(--mut);font-size:.9rem}.tag{display:inline-block;background:#123524;color:var(--acc);border-radius:6px;padding:1px 8px;font-size:.8rem}
+.chk{display:flex;align-items:center;gap:8px;color:var(--mut);font-size:.94rem;margin-top:10px}
+.chk input{width:18px;height:18px;accent-color:var(--acc)}
+footer{max-width:1080px;margin:auto;padding:0 16px 34px;color:var(--mut);font-size:.86rem}
+.legend{font-size:.88rem;color:var(--mut);display:flex;flex-wrap:wrap;gap:14px;margin-top:8px}
+.sw{display:inline-block;width:18px;height:3px;vertical-align:middle;margin-right:5px;border-radius:2px}
+</style>
+</head>
+<body>
+<header>
+<h1>吉布斯自由能最小化<span class="en">GIBBS FREE-ENERGY MINIMIZER</span></h1>
+<p class="sub">不預設反應路徑，直接在元素守恆（H、O 原子數固定）約束下最小化總吉布斯自由能，求 H<sub>2</sub>/O<sub>2</sub>/H<sub>2</sub>O/OH/H/O 氣相混合物（低溫含液態水凝聚相）的化學平衡組成。拉格朗日乘子即「元素勢」，以牛頓法求解 KKT 條件。</p>
+</header>
+<main>
+<section class="card">
+<h2>控制</h2>
+<div class="btns" id="presets">
+<button data-p="room">室溫凝結 300 K（過量 O₂）</button>
+<button data-p="steam">水蒸氣 1200 K</button>
+<button data-p="flame" class="on">燃燒室 3000 K</button>
+<button data-p="dissoc">高溫解離 4000 K</button>
+<button data-p="rich">富燃料</button>
+<button data-p="lean">貧燃料（過量 O₂）</button>
+</div>
+<label>溫度 T <b id="T-v"></b></label>
+<input type="range" id="T" min="300" max="4000" step="10" value="3000">
+<label>壓力 P <b id="P-v"></b></label>
+<input type="range" id="P" min="-2" max="2" step="0.05" value="0">
+<label>進料 H<sub>2</sub> <b id="feed-h2-v"></b></label>
+<input type="range" id="feed-h2" min="0" max="4" step="0.1" value="2">
+<label>進料 O<sub>2</sub> <b id="feed-o2-v"></b></label>
+<input type="range" id="feed-o2" min="0" max="2" step="0.1" value="1">
+<label>進料 H<sub>2</sub>O <b id="feed-h2o-v"></b></label>
+<input type="range" id="feed-h2o" min="0" max="2" step="0.1" value="0">
+<label class="chk"><input type="checkbox" id="liquid" checked> 允許液態水凝聚相（T &lt; 640 K 時以主動集法加入）</label>
+<p class="note">進料只決定元素總量 b<sub>H</sub>、b<sub>O</sub>；平衡組成與「從哪個反應開始」無關——這正是吉布斯最小化的核心。試著把進料改成 2 mol H<sub>2</sub>O、其餘為 0，在相同 T、P 下結果應完全相同。</p>
+</section>
+
+<section class="card">
+<h2>平衡結果</h2>
+<div class="stats">
+<div class="stat"><div class="k">氣相總莫耳數 N</div><div class="v" id="s-N">–</div><div class="u">mol</div></div>
+<div class="stat"><div class="k">液態水</div><div class="v" id="s-liq">–</div><div class="u">mol</div></div>
+<div class="stat"><div class="k">總吉布斯自由能 G</div><div class="v" id="s-G">–</div><div class="u">kJ（相對元素參考態）</div></div>
+<div class="stat"><div class="k">元素勢 λ<sub>H</sub> / λ<sub>O</sub></div><div class="v" id="s-lam">–</div><div class="u">無因次（÷RT）</div></div>
+<div class="stat"><div class="k">log₁₀K（2H₂+O₂⇌2H₂O）</div><div class="v" id="s-logk">–</div><div class="u">由 ΔG° 計算</div></div>
+<div class="stat"><div class="k">log₁₀Q（平衡組成）</div><div class="v" id="s-logq">–</div><div class="u">應等於 log₁₀K</div></div>
+<div class="stat"><div class="k">元素守恆殘差</div><div class="v" id="s-res">–</div><div class="u">max |Σa·n − b|</div></div>
+</div>
+<div style="overflow-x:auto;margin-top:12px">
+<table>
+<tr><th>物種</th><th>n (mol)</th><th>莫耳分率 y</th><th>μ/RT</th><th>ΔG<sub>f</sub>°/RT</th></tr>
+<tbody id="species-table"></tbody>
+</table>
+</div>
+<p class="note" id="eq-note"></p>
+</section>
+
+<section class="card wide">
+<h2>組成隨溫度變化（固定 P 與進料）</h2>
+<canvas id="sweep-plot" width="980" height="420"></canvas>
+<div class="legend" id="sweep-legend"></div>
+<p class="note">每一點都是一次完整的約束最小化求解。低溫時幾乎全為 H<sub>2</sub>O（或液態水）；溫度升高後解離出 OH、H、O，燃燒產物在高溫下並不「完全」。</p>
+</section>
+
+<div class="grid">
+<section class="card">
+<h2>目前組成（對數尺度）</h2>
+<canvas id="bar-plot" width="480" height="330"></canvas>
+<p class="note">莫耳分率跨越許多數量級，故用 log₁₀ 尺度。微量自由基（OH、H、O）在燃燒化學中雖少卻至關重要。</p>
+</section>
+<section class="card">
+<h2>數學方法</h2>
+<div class="formula">min G/RT = Σᵢ nᵢ[cᵢ(T) + ln(P/P°) + ln(nᵢ/N)] + n<sub>l</sub>c<sub>l</sub></div>
+<div class="formula">s.t. Σᵢ a<sub>Hi</sub>nᵢ + 2n<sub>l</sub> = b<sub>H</sub>,&nbsp; Σᵢ a<sub>Oi</sub>nᵢ + n<sub>l</sub> = b<sub>O</sub>,&nbsp; n ≥ 0</div>
+<p class="note">引入拉格朗日乘子（元素勢）λ<sub>H</sub>、λ<sub>O</sub>，KKT 條件給出 n<sub>i</sub> = N·exp(−c<sub>i</sub> − ln(P/P°) + a<sub>Hi</sub>λ<sub>H</sub> + a<sub>Oi</sub>λ<sub>O</sub>)。未知數只剩 λ<sub>H</sub>、λ<sub>O</sub>、ln N（及凝聚相的 n<sub>l</sub>），以阻尼牛頓法＋同倫延續（homotopy，逐步放大 c<sub>i</sub>）穩健求解；液態水以主動集（active-set）方式加入：先解純氣相，若形成液體可降低 G 再啟用凝聚相。</p>
+<p class="note"><span class="tag">近似／教學模型</span> c<sub>i</sub>(T)=ΔG<sub>f</sub>°/RT 以 ΔH<sub>f</sub>° − TΔS<sub>f</sub>° 線性近似（忽略熱容的溫度相依性），氣體視為理想氣體，物種集合僅含上列 7 種（未含 HO<sub>2</sub>、H<sub>2</sub>O<sub>2</sub>、離子等）。</p>
+</section>
+</div>
+</main>
+<footer>
+<p><b>免責聲明：</b>本頁為非營利教育用途的教學模型。熱力學數據為近似值且忽略熱容溫度相依性與非理想性，結果為示意／近似，不應作為燃燒、化工或安全設計依據。</p>
+</footer>
+<script>
+(function(){
+'use strict';
+var R=8.31446261815324;
+// dHf: kJ/mol, S: J/mol/K (standard, approx. textbook values)
+var SPECIES=[
+ {name:'H2',   label:'H₂',      H:2,O:0,dHf:0,      S:130.68,phase:'gas',   color:'#4fc3f7'},
+ {name:'O2',   label:'O₂',      H:0,O:2,dHf:0,      S:205.14,phase:'gas',   color:'#ef9a9a'},
+ {name:'H2O',  label:'H₂O (g)', H:2,O:1,dHf:-241.83,S:188.83,phase:'gas',   color:'#7ee0a3'},
+ {name:'OH',   label:'OH',      H:1,O:1,dHf:38.99,  S:183.71,phase:'gas',   color:'#ffb347'},
+ {name:'H',    label:'H',       H:1,O:0,dHf:217.97, S:114.71,phase:'gas',   color:'#ce93d8'},
+ {name:'O',    label:'O',       H:0,O:1,dHf:249.18, S:161.06,phase:'gas',   color:'#fff176'},
+ {name:'H2Ol', label:'H₂O (l)', H:2,O:1,dHf:-285.83,S:69.91, phase:'liquid',color:'#26c6da'}
+];
+var REF_S={H:130.68/2,O:205.14/2}; // per-atom reference entropy of H2 / O2
+function speciesByName(n){for(var i=0;i<SPECIES.length;i++)if(SPECIES[i].name===n)return SPECIES[i];return null;}
+// c_i(T) = ΔGf°(T)/RT with ΔGf ≈ ΔHf - T(S_i - Σ a_e S_ref,e)
+function gibbsCoeff(sp,T){
+  if(typeof sp==='string')sp=speciesByName(sp);
+  var dS=sp.S-(sp.H*REF_S.H+sp.O*REF_S.O);
+  return (sp.dHf*1000-T*dS)/(R*T);
+}
+function feedToElements(feed){
+  var b={H:0,O:0};
+  Object.keys(feed||{}).forEach(function(k){
+    var sp=speciesByName(k);if(!sp)return;
+    b.H+=sp.H*feed[k];b.O+=sp.O*feed[k];
+  });
+  return b;
+}
+
+/* ----- linear solver (Gaussian elimination, partial pivot) ----- */
+function solveLinear(A,b){
+  var n=b.length,M=A.map(function(r,i){return r.concat([b[i]]);}),i,j,k;
+  for(k=0;k<n;k++){
+    var piv=k;
+    for(i=k+1;i<n;i++)if(Math.abs(M[i][k])>Math.abs(M[piv][k]))piv=i;
+    if(Math.abs(M[piv][k])<1e-300)return null;
+    var tmp=M[k];M[k]=M[piv];M[piv]=tmp;
+    for(i=k+1;i<n;i++){
+      var f=M[i][k]/M[k][k];
+      for(j=k;j<=n;j++)M[i][j]-=f*M[k][j];
+    }
+  }
+  var x=new Array(n).fill(0);
+  for(i=n-1;i>=0;i--){
+    var s=M[i][n];
+    for(j=i+1;j<n;j++)s-=M[i][j]*x[j];
+    x[i]=s/M[i][i];
+  }
+  return x;
+}
+
+/* ----- constrained Gibbs minimization via element potentials ----- */
+// Unknowns v = [λ_e for present elements..., ln N, (n_liquid)]
+// Residuals: element balances, Σ exp(s_i)-1, [liquid KKT: c_l - a_l·λ]
+function makeProblem(T,P,b,gas,liquid,alpha){
+  var elems=[];if(b.H>0)elems.push('H');if(b.O>0)elems.push('O');
+  var lnP=Math.log(P);
+  var c=gas.map(function(sp){return gibbsCoeff(sp,T);});
+  var cL=liquid?gibbsCoeff(liquid,T):0;
+  var nv=elems.length+1+(liquid?1:0);
+  function unpack(v){
+    var lam={H:0,O:0};
+    elems.forEach(function(e,i){lam[e]=v[i];});
+    return {lam:lam,lnN:v[elems.length],nL:liquid?v[elems.length+1]:0};
+  }
+  function evaluate(v){
+    var u=unpack(v),i,e;
+    var s=gas.map(function(sp,i){
+      return -alpha*(c[i]+lnP)+sp.H*u.lam.H+sp.O*u.lam.O;
+    });
+    var y=s.map(function(si){return Math.exp(Math.min(si,50));});
+    var N=Math.exp(Math.max(-700,Math.min(80,u.lnN)));
+    var n=y.map(function(yi){return N*yi;});
+    var F=[];
+    elems.forEach(function(el){
+      var tot=liquid?liquid[el]*u.nL:0;
+      gas.forEach(function(sp,i){tot+=sp[el]*n[i];});
+      F.push((tot-b[el])/Math.max(b[el],1));
+    });
+    var sumY=0;y.forEach(function(yi){sumY+=yi;});
+    F.push(sumY-1);
+    if(liquid)F.push(alpha*cL-(liquid.H*u.lam.H+liquid.O*u.lam.O));
+    // Jacobian
+    var J=[];
+    elems.forEach(function(el){
+      var row=[];
+      elems.forEach(function(f){
+        var t=0;gas.forEach(function(sp,i){t+=sp[el]*n[i]*sp[f];});
+        row.push(t/Math.max(b[el],1));
+      });
+      var t2=0;gas.forEach(function(sp,i){t2+=sp[el]*n[i];});
+      row.push(t2/Math.max(b[el],1));
+      if(liquid)row.push(liquid[el]/Math.max(b[el],1));
+      J.push(row);
+    });
+    var rowN=[];
+    elems.forEach(function(f){
+      var t=0;gas.forEach(function(sp,i){t+=y[i]*sp[f];});
+      rowN.push(t);
+    });
+    rowN.push(0);if(liquid)rowN.push(0);
+    J.push(rowN);
+    if(liquid){
+      var rowL=elems.map(function(f){return -liquid[f];});
+      rowL.push(0,0);J.push(rowL);
+    }
+    return {F:F,J:J,s:s,y:y,n:n,N:N,lam:u.lam,nL:u.nL};
+  }
+  return {elems:elems,nv:nv,evaluate:evaluate,liquid:!!liquid};
+}
+function norm(F){var s=0;F.forEach(function(x){s+=x*x;});return Math.sqrt(s);}
+function newton(prob,v0){
+  var v=v0.slice(),ev=prob.evaluate(v),res=norm(ev.F),it;
+  for(it=0;it<100;it++){
+    if(res<1e-13)return {v:v,ev:ev,iterations:it,converged:true};
+    var step=solveLinear(ev.J,ev.F.map(function(x){return -x;}));
+    if(!step)return {v:v,ev:ev,iterations:it,converged:false};
+    var mx=0;step.forEach(function(x){mx=Math.max(mx,Math.abs(x));});
+    if(mx>20)step=step.map(function(x){return x*20/mx;});
+    var t=1,improved=false;
+    for(var ls=0;ls<50;ls++){
+      var vNew=v.map(function(x,i){return x+t*step[i];});
+      if(prob.liquid&&vNew[vNew.length-1]<0){t/=2;continue;}
+      var evNew=prob.evaluate(vNew),resNew=norm(evNew.F);
+      if(isFinite(resNew)&&resNew<res){v=vNew;ev=evNew;res=resNew;improved=true;break;}
+      t/=2;
+    }
+    if(!improved)return {v:v,ev:ev,iterations:it,converged:res<1e-10};
+  }
+  return {v:v,ev:ev,iterations:it,converged:res<1e-10};
+}
+function solveEquilibrium(T,P,feed,opts){
+  opts=opts||{};
+  var allowLiquid=opts.allowLiquid!==false;
+  var b=(feed&&feed.H!==undefined&&feed.O!==undefined&&feed.H2===undefined)
+        ?{H:feed.H,O:feed.O}:feedToElements(feed);
+  if(!(b.H>0)&&!(b.O>0))throw new Error('進料元素總量為零');
+  if(!(T>0)||!(P>0))throw new Error('T、P 必須為正');
+  var gas=SPECIES.filter(function(sp){
+    return sp.phase==='gas'&&(sp.H===0||b.H>0)&&(sp.O===0||b.O>0);
+  });
+  var liquidSp=speciesByName('H2Ol');
+  // homotopy in alpha: scale c_i from 0 -> 1, warm-starting Newton
+  var elems=[];if(b.H>0)elems.push('H');if(b.O>0)elems.push('O');
+  var v=elems.map(function(){return 0;});
+  v.push(Math.log(Math.max((b.H+b.O)/2,1e-6)));
+  var alpha=0,step=0.1,totalIt=0,prob,sol;
+  if(opts.warm){
+    var vWarm=elems.map(function(e){return opts.warm.lambda[e]||0;});
+    vWarm.push(opts.warm.lnN);
+    prob=makeProblem(T,P,b,gas,null,1);
+    sol=newton(prob,vWarm);totalIt+=sol.iterations;
+    if(sol.converged){v=sol.v;alpha=1;}
+  }
+  if(alpha<1){
+  prob=makeProblem(T,P,b,gas,null,0);
+  sol=newton(prob,v);v=sol.v;totalIt+=sol.iterations;
+  while(alpha<1-1e-12){
+    var aNext=Math.min(1,alpha+step);
+    prob=makeProblem(T,P,b,gas,null,aNext);
+    sol=newton(prob,v);totalIt+=sol.iterations;
+    if(sol.converged){v=sol.v;alpha=aNext;step=Math.min(step*2,0.5);}
+    else{
+      step/=2;
+      if(step<1e-5)throw new Error('牛頓法未收斂 (alpha='+alpha+')');
+    }
+  }
+  }
+  var ev=sol.ev,lam=ev.lam,nL=0,liquidActive=false;
+  // active-set: does forming liquid water lower G?
+  if(allowLiquid&&T<640&&b.H>0&&b.O>0){
+    var driving=gibbsCoeff(liquidSp,T)-(2*lam.H+lam.O);
+    if(driving<-1e-10){
+      var probL=makeProblem(T,P,b,gas,liquidSp,1);
+      var vL=v.slice();
+      vL[elems.indexOf('H')]+=driving/2; // make c_l - a·λ = 0 initially
+      vL.push(0.9*Math.min(b.H/2,b.O));
+      var solL=newton(probL,vL);totalIt+=solL.iterations;
+      if(solL.converged&&solL.ev.nL>0){
+        v=solL.v;ev=solL.ev;lam=ev.lam;nL=ev.nL;liquidActive=true;
+      }
+    }
+  }
+  var n={},y={},logY={},mu={};
+  SPECIES.forEach(function(sp){n[sp.name]=0;y[sp.name]=0;logY[sp.name]=-Infinity;mu[sp.name]=null;});
+  var sumY=0;ev.y.forEach(function(yi){sumY+=yi;});
+  gas.forEach(function(sp,i){
+    n[sp.name]=ev.n[i];
+    y[sp.name]=ev.y[i]/sumY;
+    logY[sp.name]=ev.s[i]-Math.log(sumY);
+    mu[sp.name]=gibbsCoeff(sp,T)+Math.log(P)+logY[sp.name];
+  });
+  n.H2Ol=nL;
+  if(liquidActive)mu.H2Ol=gibbsCoeff(liquidSp,T);
+  var elem={H:2*nL,O:nL};
+  gas.forEach(function(sp){elem.H+=sp.H*n[sp.name];elem.O+=sp.O*n[sp.name];});
+  var G_RT=nL*gibbsCoeff(liquidSp,T);
+  gas.forEach(function(sp){if(n[sp.name]>0)G_RT+=n[sp.name]*mu[sp.name];});
+  return {T:T,P:P,feedElements:b,n:n,y:y,logY:logY,mu:mu,N:ev.N,liquid:nL,
+    liquidActive:liquidActive,lambda:{H:lam.H,O:lam.O},elements:elem,
+    residual:Math.max(Math.abs(elem.H-b.H),Math.abs(elem.O-b.O)),
+    G_RT:G_RT,G_kJ:G_RT*R*T/1000,iterations:totalIt,converged:true,
+    warm:{lambda:{H:lam.H,O:lam.O},lnN:Math.log(Math.max(ev.N,1e-300))}};
+}
+// Reaction 2H2 + O2 <=> 2H2O(g): K and Q from a solution
+function equilibriumConstant(T){
+  var dG=2*gibbsCoeff('H2O',T)-2*gibbsCoeff('H2',T)-gibbsCoeff('O2',T);
+  return Math.exp(-dG);
+}
+function logEquilibriumConstant(T){
+  return -(2*gibbsCoeff('H2O',T)-2*gibbsCoeff('H2',T)-gibbsCoeff('O2',T));
+}
+function logReactionQuotient(sol){
+  // ln Q, Q = (yH2O^2/(yH2^2 yO2)) * (P/P°)^-1
+  return 2*sol.logY.H2O-2*sol.logY.H2-sol.logY.O2-Math.log(sol.P);
+}
+function reactionQuotient(sol){return Math.exp(logReactionQuotient(sol));}
+
+/* ---------- UI ---------- */
+var state={T:3000,logP:0,feed:{H2:2,O2:1,H2O:0},allowLiquid:true,sol:null};
+function $(id){return document.getElementById(id);}
+function fmt(x,d){return x.toFixed(d===undefined?3:d);}
+function sci(x){
+  if(x===0)return '0';
+  if(Math.abs(x)>=0.001&&Math.abs(x)<10000)return fmt(x,4).replace(/0+$/,'').replace(/\.$/,'');
+  var e=Math.floor(Math.log10(Math.abs(x))),m=x/Math.pow(10,e);
+  return fmt(m,2)+'×10^'+e;
+}
+function ctxOf(id){var c=$(id);if(!c||!c.getContext)return null;try{var x=c.getContext('2d');return (x&&x.fillRect)?x:null;}catch(e){return null;}}
+var PRESETS={
+  room:{T:300,logP:0,feed:{H2:2,O2:1.5,H2O:0}},
+  steam:{T:1200,logP:0,feed:{H2:0,O2:0,H2O:2}},
+  flame:{T:3000,logP:0,feed:{H2:2,O2:1,H2O:0}},
+  dissoc:{T:4000,logP:0,feed:{H2:2,O2:1,H2O:0}},
+  rich:{T:2800,logP:0,feed:{H2:4,O2:1,H2O:0}},
+  lean:{T:2800,logP:0,feed:{H2:2,O2:2,H2O:0}}
+};
+function drawSweep(){
+  var ctx=ctxOf('sweep-plot');if(!ctx)return;
+  var W=980,H=420,L=64,Rr=24,Tp=24,B=50;
+  ctx.clearRect(0,0,W,H);
+  var Tmin=300,Tmax=4000;
+  function X(T){return L+(W-L-Rr)*(T-Tmin)/(Tmax-Tmin);}
+  function Y(v){return H-B-(H-Tp-B)*v;}
+  ctx.strokeStyle='#2a3c55';ctx.fillStyle='#9db2c8';ctx.font='13px system-ui';ctx.lineWidth=1;
+  var i,T;
+  for(i=0;i<=7;i++){T=300+i*528.57;var tt=Math.round(T/100)*100;
+    ctx.beginPath();ctx.moveTo(X(tt),Tp);ctx.lineTo(X(tt),H-B);ctx.stroke();
+    ctx.fillText(String(tt),X(tt)-14,H-B+20);}
+  for(i=0;i<=4;i++){var v=i/4;ctx.beginPath();ctx.moveTo(L,Y(v));ctx.lineTo(W-Rr,Y(v));ctx.stroke();
+    ctx.fillText(fmt(v,2),L-38,Y(v)+4);}
+  ctx.fillText('T (K)',W/2-16,H-8);
+  ctx.save();ctx.translate(16,H/2);ctx.rotate(-Math.PI/2);ctx.fillText('莫耳分率 y',-34,0);ctx.restore();
+  var P=Math.pow(10,state.logP),pts=[],j,warm=null;
+  for(j=30;j>=0;j--){
+    var Tj=Tmin+(Tmax-Tmin)*j/30;
+    try{
+      var sj=solveEquilibrium(Tj,P,state.feed,{allowLiquid:state.allowLiquid,warm:warm});
+      warm=sj.warm;pts.unshift({T:Tj,sol:sj});
+    }catch(e){warm=null;}
+  }
+  SPECIES.forEach(function(sp){
+    ctx.strokeStyle=sp.color;ctx.lineWidth=2.4;
+    ctx.setLineDash(sp.phase==='liquid'?[7,5]:[]);
+    ctx.beginPath();var started=false;
+    pts.forEach(function(p){
+      var val;
+      if(sp.phase==='liquid'){
+        var tot=p.sol.N+p.sol.liquid;val=tot>0?p.sol.liquid/tot:0;
+      }else val=p.sol.y[sp.name];
+      if(!started){ctx.moveTo(X(p.T),Y(val));started=true;}
+      else ctx.lineTo(X(p.T),Y(val));
+    });
+    ctx.stroke();ctx.setLineDash([]);
+  });
+  ctx.strokeStyle='#e8eef6';ctx.setLineDash([4,4]);ctx.lineWidth=1.2;
+  ctx.beginPath();ctx.moveTo(X(state.T),Tp);ctx.lineTo(X(state.T),H-B);ctx.stroke();ctx.setLineDash([]);
+}
+function drawBars(){
+  var ctx=ctxOf('bar-plot');if(!ctx||!state.sol)return;
+  var W=480,H=330,L=56,Rr=16,Tp=24,B=44;
+  ctx.clearRect(0,0,W,H);
+  var gas=SPECIES.filter(function(s){return s.phase==='gas';});
+  var bw=(W-L-Rr)/gas.length;
+  function Y(logv){return H-B-(H-Tp-B)*(logv+12)/12;}
+  ctx.strokeStyle='#2a3c55';ctx.fillStyle='#9db2c8';ctx.font='12px system-ui';
+  [-12,-9,-6,-3,0].forEach(function(lv){
+    ctx.beginPath();ctx.moveTo(L,Y(lv));ctx.lineTo(W-Rr,Y(lv));ctx.stroke();
+    ctx.fillText('1e'+lv,8,Y(lv)+4);
+  });
+  gas.forEach(function(sp,i){
+    var yv=state.sol.y[sp.name];
+    var lv=yv>0?Math.max(Math.log10(yv),-12):-12;
+    ctx.fillStyle=sp.color;
+    ctx.fillRect(L+i*bw+8,Y(lv),bw-16,H-B-Y(lv));
+    ctx.fillStyle='#e8eef6';
+    ctx.fillText(sp.label,L+i*bw+10,H-B+18);
+    if(yv>0)ctx.fillText(sci(yv),L+i*bw+4,Y(lv)-6);
+  });
+  ctx.fillStyle='#9db2c8';ctx.fillText('log₁₀ y',8,Tp-8);
+}
+var sweepTimer=null;
+function refresh(light){
+  var P=Math.pow(10,state.logP);
+  $('T-v').textContent=state.T+' K';
+  $('P-v').textContent=fmt(P,P<1?3:P<10?2:1)+' bar';
+  $('feed-h2-v').textContent=fmt(state.feed.H2,1)+' mol';
+  $('feed-o2-v').textContent=fmt(state.feed.O2,1)+' mol';
+  $('feed-h2o-v').textContent=fmt(state.feed.H2O,1)+' mol';
+  var sol;
+  try{sol=solveEquilibrium(state.T,P,state.feed,{allowLiquid:state.allowLiquid});}
+  catch(e){$('eq-note').textContent='無法求解：'+e.message+'（進料不可全為零）';return;}
+  state.sol=sol;
+  $('s-N').textContent=fmt(sol.N,4);
+  $('s-liq').textContent=fmt(sol.liquid,4);
+  $('s-G').textContent=fmt(sol.G_kJ,1);
+  $('s-lam').textContent=fmt(sol.lambda.H,2)+' / '+fmt(sol.lambda.O,2);
+  $('s-logk').textContent=fmt(logEquilibriumConstant(state.T)/Math.LN10,3);
+  $('s-logq').textContent=isFinite(logReactionQuotient(sol))?
+    fmt(logReactionQuotient(sol)/Math.LN10,3):'—（微量物種下溢）';
+  $('s-res').textContent=sol.residual.toExponential(1);
+  var tb=$('species-table');tb.innerHTML='';
+  SPECIES.forEach(function(sp){
+    var tr=document.createElement('tr');
+    var yv=sp.phase==='liquid'?(sol.N+sol.liquid>0?sol.liquid/(sol.N+sol.liquid):0):sol.y[sp.name];
+    tr.innerHTML='<td><span class="sw" style="background:'+sp.color+'"></span>'+sp.label+'</td>'+
+      '<td>'+sci(sol.n[sp.name])+'</td><td>'+sci(yv)+'</td>'+
+      '<td>'+(sol.mu[sp.name]===null?'—':fmt(sol.mu[sp.name],2))+'</td>'+
+      '<td>'+fmt(gibbsCoeff(sp,state.T),2)+'</td>';
+    tb.appendChild(tr);
+  });
+  $('eq-note').textContent=sol.liquidActive?
+    '凝聚相已啟用：部分水以液態存在，氣相水蒸氣分壓由飽和條件決定（μ 液 = μ 氣）。牛頓迭代 '+sol.iterations+' 步。':
+    '純氣相平衡（凝聚相未啟用或形成液體不降低 G）。牛頓迭代 '+sol.iterations+' 步。';
+  drawBars();
+  if(light){
+    if(sweepTimer)clearTimeout(sweepTimer);
+    sweepTimer=setTimeout(function(){drawSweep();},150);
+  }else drawSweep();
+}
+function applyPreset(name){
+  var p=PRESETS[name];if(!p)return;
+  state.T=p.T;state.logP=p.logP;
+  state.feed={H2:p.feed.H2,O2:p.feed.O2,H2O:p.feed.H2O};
+  $('T').value=state.T;$('P').value=state.logP;
+  $('feed-h2').value=state.feed.H2;$('feed-o2').value=state.feed.O2;$('feed-h2o').value=state.feed.H2O;
+  refresh();
+}
+function init(){
+  var lg=$('sweep-legend');
+  SPECIES.forEach(function(sp){
+    var s=document.createElement('span');
+    s.innerHTML='<span class="sw" style="background:'+sp.color+'"></span>'+sp.label+
+      (sp.phase==='liquid'?'（占總莫耳，虛線）':'');
+    lg.appendChild(s);
+  });
+  $('T').addEventListener('input',function(e){state.T=+e.target.value;refresh(true);});
+  $('P').addEventListener('input',function(e){state.logP=+e.target.value;refresh(true);});
+  $('feed-h2').addEventListener('input',function(e){state.feed.H2=+e.target.value;refresh();});
+  $('feed-o2').addEventListener('input',function(e){state.feed.O2=+e.target.value;refresh();});
+  $('feed-h2o').addEventListener('input',function(e){state.feed.H2O=+e.target.value;refresh();});
+  $('liquid').addEventListener('change',function(e){state.allowLiquid=e.target.checked;refresh();});
+  Array.prototype.forEach.call(document.querySelectorAll('#presets button'),function(b){
+    b.addEventListener('click',function(){
+      Array.prototype.forEach.call(document.querySelectorAll('#presets button'),
+        function(x){x.classList.remove('on');});
+      b.classList.add('on');applyPreset(b.getAttribute('data-p'));
+    });
+  });
+  refresh();
+}
+window.__app={R:R,SPECIES:SPECIES,state:state,gibbsCoeff:gibbsCoeff,feedToElements:feedToElements,
+  solveEquilibrium:solveEquilibrium,equilibriumConstant:equilibriumConstant,
+  logEquilibriumConstant:logEquilibriumConstant,reactionQuotient:reactionQuotient,
+  logReactionQuotient:logReactionQuotient,solveLinear:solveLinear,refresh:refresh,applyPreset:applyPreset};
+init(); // script sits at end of <body>: DOM above is parsed
+})();
+</script>
+</body>
+</html>
